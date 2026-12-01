@@ -32,6 +32,7 @@ class DataHandler():
         self._init_temps: NDArray[np.float64] | None = None
         self._length: float | None = None
         self._extrema: NDArray[np.float64] | None
+        self._diff: float | None = None
 
         self._file: File | None = None
 
@@ -80,6 +81,14 @@ class DataHandler():
         if self._temps is None:
             raise ValueError("No data has been loaded.")
         return self._temps
+
+
+    @property
+    def diff(self) -> float:
+
+        if self._diff is None:
+            raise ValueError("No data has been loaded.")
+        return self._diff
     
 
     @property
