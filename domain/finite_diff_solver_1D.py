@@ -674,35 +674,50 @@ class FiniteDiffSolver1D:
         therm_diff: float,
         therm_cond: float,
         emissivities: tuple[float, float],
+        length: float,
         htc_kernel: NDArray[np.float64],
         chop_period: float,
         gas_temps: tuple[float, float],
-        ambient_temps: tuple[float, float]
+        ambient_temps: tuple[float, float],
+        initial_temp: float
     ):
 
         """
         :param therm_diff: The thermal diffusivity of the material in m^2/s.
         :param therm_cond: The thermal conductivity of the material in W/m/K
         :param emissivites: A tuple of the left- and right-side emissivities of the material.
+        :param length: The length of the sample in meters.
         :param htc_kernel: A 2D, three column array where the first column represents time and the second and third columns represent the heat transfer coefficients in W/m^2/K of the left and right sides at that time.
         :param chop_period: The period of the chopper motion.
-        :gas_temps: A tuple of the left- and right-side gas temperatures in Kelvin.
-        :ambient_temps: A tuple of the left- and right-side ambient temperatures in Kelvin.
+        :param gas_temps: A tuple of the left- and right-side gas temperatures in Kelvin.
+        :param ambient_temps: A tuple of the left- and right-side ambient temperatures in Kelvin.
+        :param initial_temp: The initial temperature of the sample in Kelvin.
         """
 
         self.thermal_diffusivity = therm_diff
         self.thermal_conductivity = therm_cond
         self.emissivities = emissivities
+        self.length = length
         self.htc_kernel = htc_kernel
         self.chop_period = chop_period
         self.gas_temps = gas_temps
         self.ambient_temps = ambient_temps
+        self.initial_temp = initial_temp
+
+
+    ####################
+    # Getters and setters
+    ####################
 
 
     @property
     def thermal_diffusivity(self) -> float:
 
-        return self._therm_diff
+        """
+        The thermal diffusivity of the material in m^2/s.
+        """
+
+        return self._diff
     
 
     @thermal_diffusivity.setter
@@ -712,13 +727,17 @@ class FiniteDiffSolver1D:
             raise TypeError("Parameter 'therm_diff' must be of type float.")
         if therm_diff <= 0:
             raise ValueError("Parameter 'therm_diff' must be a positive number.")
-        self._therm_diff = therm_diff
+        self._diff = therm_diff
 
 
     @property
     def thermal_conductivity(self) -> float:
 
-        return self._therm_cond
+        """
+        The thermal conductivity of the material in W/m/K.
+        """
+
+        return self._cond
 
 
     @thermal_conductivity.setter
@@ -728,11 +747,15 @@ class FiniteDiffSolver1D:
             raise TypeError("Parameter 'therm_cond' must be of type float.")
         if therm_cond <= 0:
             raise ValueError("Parameter 'therm_cond' must be positive number.")
-        self._therm_cond = therm_cond
+        self._cond = therm_cond
 
 
     @property
     def emissivities(self) -> tuple[float, float]:
+
+        """
+        The emissivities of the left- and right-sides of the material.
+        """
 
         return self._emis
 
@@ -751,7 +774,31 @@ class FiniteDiffSolver1D:
 
 
     @property
+    def length(self) -> float:
+
+        """
+        The length of the sample in meters.
+        """
+
+        return self._length
+
+
+    @length.setter
+    def length(self, l: float):
+
+        if not isinstance(l, float):
+            raise TypeError("Parameter 'length' must be of type float.")
+        if l <= 0:
+            raise ValueError(f"Parameter 'length' must be a positive number. Passed {l}.")
+        self._length = l
+
+
+    @property
     def htc_kernel(self) -> NDArray[np.float64]:
+
+        """
+        A 2D, three column array where the first column represents time and the second and third columns represent the heat transfer coefficients in W/m^2/K of the left and right sides at that time.
+        """
 
         return self._htcs
 
@@ -776,6 +823,10 @@ class FiniteDiffSolver1D:
     @property
     def chop_period(self) -> float:
 
+        """
+        The period of the chopper motion.
+        """
+
         return self._period
 
 
@@ -791,6 +842,10 @@ class FiniteDiffSolver1D:
 
     @property
     def gas_temps(self) -> tuple[float, float]:
+
+        """
+        A tuple of the left- and right-side gas temperatures in Kelvin.
+        """
 
         return self._gas_temps
 
@@ -811,6 +866,10 @@ class FiniteDiffSolver1D:
     @property
     def ambient_temps(self) -> tuple[float, float]:
 
+        """
+        A tuple of the left- and right-side ambient temperatures in Kelvin.
+        """
+
         return self._ambient_temps
 
 
@@ -825,3 +884,144 @@ class FiniteDiffSolver1D:
             if temps_val < 0:
                 raise ValueError(f"Parameter 'ambient_temps' may only contain non-negative values. Contains value {temps_val}.")
         self._ambient_temps = temps
+
+
+    @property
+    def initial_temp(self) -> float:
+
+        """
+        The initial temperature of the sample in Kelvin.
+        """
+
+        return self._init_temp
+
+
+    @initial_temp.setter
+    def initial_temp(self, temp: float):
+
+        if not isinstance(temp, float):
+            raise TypeError("Parameter 'initial_temp' must be of type float.")
+        if temp < 0:
+            raise ValueError(f"Parameter 'initial_temp' must be a non-negative number. Passed {temp}.")
+        self._init_temp = temp
+
+
+    ####################
+    # Private Methods
+    ####################
+
+
+    def _validate_sim_inputs(
+            self,
+            x_points: int,
+            t_res: float,
+            max_runtime: float,
+            print_update_every: float,
+            diff_num: float,
+            conv_tol: float,
+            chunk_size: int
+    ):
+
+        if not isinstance(x_points, int):
+            raise TypeError(f"Argument 'x_points' must be of type int. Passed type {type(x_points)}.")
+        if x_points < 10:
+            raise ValueError(f"Argument 'x_points' must be at least 10. Passed {x_points}.")
+
+        if not isinstance(t_res, float):
+            raise TypeError(f"Argument 't_res' must be of type float. Passed type {type(t_res)}.")
+        if t_res <= 0:
+            raise ValueError(f"Argument 't_res' must be greater than 0. Passed {t_res}.")
+
+        if not isinstance(max_runtime, float):
+            raise TypeError(f"Argument 'max_runtime' must be of type float. Passed type {type(max_runtime)}.")
+        if max_runtime < 0:
+            raise ValueError(f"Argument 'max_runtime' must be greater than or equal to 0. Passed {max_runtime}.")
+
+        if not isinstance(print_update_every, float):
+            raise TypeError(f"Argument 'print_update_every' must be of type float. Passed type {type(print_update_every)}.")
+        if print_update_every < 0:
+            raise ValueError(f"Argument 'print_update_every' must be greater than or equal to 0. Passed {print_update_every}.")
+
+        if not isinstance(diff_num, float):
+            raise TypeError(f"Argument 'diff_num' must be of type float. Passed type {type(diff_num)}.")
+        if (diff_num <= 0) or (diff_num > 0.5):
+            raise ValueError(f"Argument 'diff_num' must be greater than 0 and less than or equal to 0.5 for numerical stability. Passed {diff_num}.")
+
+        if not isinstance(conv_tol, float):
+            raise TypeError(f"Argument 'conv_tol' must be of type float. Passed type {type(conv_tol)}.")
+        if conv_tol <= 0:
+            raise ValueError(f"Argument 'conv_tol' must be greater than 0. Passed {conv_tol}.")
+
+        if not isinstance(chunk_size, int):
+            raise TypeError(f"Argument 'chunk_size' must be of type int. Passed type {type(chunk_size)}.")
+        if chunk_size <= 0:
+            raise ValueError(f"Argument 'chunk_size' must be greater than 0. Passed {chunk_size}.")
+
+
+    def _calc_tstep(self, t_res: float, xstep: float, diff_num: float) -> float:
+
+        diff_tstep = diff_num * xstep**2 / self._diff
+        if t_res <= diff_tstep:
+            return t_res
+        scale_factor: float = 2**np.floor(np.log2(diff_tstep / t_res))
+        return t_res * scale_factor # Returns the largest number smaller than diff_tstep that is a binary divisor of t_res
+
+
+    def _construct_metadata(self, xstep: float, tstep: float) -> dict[str, float | tuple[float, float] | NDArray[np.float64]]:
+
+        metadata: dict[str, float | tuple[float, float] | NDArray[np.float64]] = {
+            "dx": xstep,
+            "dt": tstep,
+            "length": self._length,
+            "diff": self._diff,
+            "cond": self._cond,
+            "init_temp": self._init_temp,
+            "emis": self._emis,
+            "htcs": self._htcs,
+            "gas_temps": self._gas_temps,
+            "ambient_temps": self._ambient_temps,
+            "period": self._period
+        }
+        return metadata
+
+
+    ####################
+    # Public Methods
+    ####################
+
+
+    def run_solver(
+        self,
+        save_to: str,
+        x_points: int = 25,
+        t_res: float = 2**-14,
+        max_runtime: float = 600.,
+        print_update_every: float = 60.,
+        diff_number: float = 0.1,
+        conv_tol: float = 1e-6,
+        chunk_size: int = 1000
+    ):
+
+        self._validate_sim_inputs(x_points, t_res, max_runtime, print_update_every, diff_number, conv_tol, chunk_size)
+        file = DataHandler(save_to)
+
+        xstep = self._length / (x_points - 1)
+        tstep = self._calc_tstep(t_res, xstep, diff_number)
+
+        starttime = realtime = update_realtime = perf_counter()
+        tick = 0
+
+        old_temps = np.full(x_points, self._init_temp, dtype=np.float64)
+        new_temps = np.empty_like(old_temps)
+
+        file.initialize_storage((x_points,), self._construct_metadata(xstep, tstep))
+        save_buffer_times: list[float] = [0.]
+        save_buffer_temps: list[NDArray[np.float64]] = [old_temps.copy()]
+        time_last_saved = 0.
+
+        rms = conv_tol + 1
+        while (rms > conv_tol) and (realtime - starttime <= max_runtime):
+            tick += 1
+            time = tick * tstep
+
+            

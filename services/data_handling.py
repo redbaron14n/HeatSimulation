@@ -341,7 +341,7 @@ class DataHandler():
     ########################################
 
 
-    def initialize_storage(self, resolution: tuple[int, ...], metadata: dict[str, int | float | NDArray[np.float64]], push_overwrite: bool=False):
+    def initialize_storage(self, resolution: tuple[int, ...], metadata: dict[str, int | float | NDArray[np.float64] | tuple[float, float]], push_overwrite: bool=False):
 
         """
         Preps for storage of simulation data.
