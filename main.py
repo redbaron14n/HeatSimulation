@@ -7,7 +7,9 @@ from numpy.typing import NDArray
 from pathlib import Path
 from time import perf_counter
 from traceback import print_exc
+from typing import cast
 from visualizer import *
+from services.lfa_visualizer import *
 import numpy as np
 import pandas as pd
 
@@ -81,10 +83,11 @@ def get_final_temps(filename: str) -> NDArray[np.float64]:
 
 def print_reports(data: DataHandler):
 
-    diff, time_blocked, length = data._diff, data._htcs[1, 0], data._length
+    diff, time_blocked = data._diff, data._htcs[1, 0] # type: ignore
+    length = cast(float, data._length) # type: ignore
     fourier = diff * time_blocked / (length**2)
 
-    cond, htc = data._cond, data._htcs[1, 1]
+    cond, htc = data._cond, data._htcs[1, 1] # type: ignore
     biot = htc * length / cond
 
     print(f"Diff: {diff}, Tb: {time_blocked}, length: {length}, Fourier: {fourier}")
@@ -244,30 +247,32 @@ def extract_data_from_batch(subdirectory: str, files_basename: str, data_filenam
     df_formatted.to_csv(f"data/{subdirectory}/{data_filename}", index=False)
 
 
-conds = 1., 10., 100., 1000.
-diffs = 1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3
-emiss = 0.3,
-h_heats = 10., 100., 1000.
-h_nats = 5.,
-lengths = 0.001, 0.01
-gas_temps = 3030.,
-ambi_temps = 273.15,
-chop_durs = 0.3, 1.
-chop_pers = 1.2, 1.5, 2.
+x_res = 25
+init_temp = 273.15 + 135
+init_temps = np.full((25), init_temp, dtype=np.float64)
+gas_temps = np.array(
+    [[0., 10000., init_temp]],
+    dtype=np.float64
+)
+htcs = np.array(
+    [[0., 1000., 0.],
+     [0.0044, 0., 0.]]
+)
 
-# conds = 20.,
-# diffs = 3e-5,
-# emiss = 0.3,
-# h_heats = 200.,
-# h_nats = 15.,
-# lengths = 0.005,
-# gas_temps = 3030.,
-# ambi_temps = 273.15,
-# chop_durs = 0.3, 1.
-# chop_pers = 1.2, 1.5, 2.
+material_emis = np.array([[0.1, 0.0]], dtype=np.float64)
 
-# run_batch("batch2", conds, diffs, emiss, h_heats, h_nats, lengths, gas_temps, ambi_temps, chop_durs, chop_pers, start_at=0, max_runtime=100., min_sim_time=0., rerun=[0])
+material = ConductiveSystem1D(8.6e-5, 222, material_emis, 0.00352)
+solver = FiniteDiffSolver1D(
+    system = material,
+    initial_temps = init_temps,
+    gas_temps = gas_temps,
+    htcs = htcs,
+    period = 60.,
+    ambient_temp = init_temp,
+    spatial_res = x_res,
+    min_sim_time = 0.1,
+    max_sim_time = 2.
+)
 
-# analyze_data("batch2/trial845.hdf5")
-
-extract_data_from_batch("batch2", "trial", "batch2_data2.csv")
+solver.run_simulation("lfa_aluminum.hdf5", max_runtime=300.)
+nondim_temp_plot("lfa_aluminum.hdf5")
