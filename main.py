@@ -247,8 +247,13 @@ def extract_data_from_batch(subdirectory: str, files_basename: str, data_filenam
     df_formatted.to_csv(f"data/{subdirectory}/{data_filename}", index=False)
 
 
+filename = "lfa_copperOFHC_22.hdf5"
+init_temp = 273.15 + 22
+therm_diff = 1.15e-4
+therm_cond = 418.
+length = 0.00312
+
 x_res = 25
-init_temp = 273.15 + 135
 init_temps = np.full((25), init_temp, dtype=np.float64)
 gas_temps = np.array(
     [[0., 10000., init_temp]],
@@ -261,7 +266,7 @@ htcs = np.array(
 
 material_emis = np.array([[0.1, 0.0]], dtype=np.float64)
 
-material = ConductiveSystem1D(8.6e-5, 222, material_emis, 0.00352)
+material = ConductiveSystem1D(therm_diff, therm_cond, material_emis, length)
 solver = FiniteDiffSolver1D(
     system = material,
     initial_temps = init_temps,
@@ -274,5 +279,5 @@ solver = FiniteDiffSolver1D(
     max_sim_time = 2.
 )
 
-solver.run_simulation("lfa_aluminum.hdf5", max_runtime=300.)
-nondim_temp_plot("lfa_aluminum.hdf5")
+solver.run_simulation(filename, max_runtime=300.)
+nondim_temp_plot(filename)
