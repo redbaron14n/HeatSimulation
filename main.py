@@ -247,11 +247,11 @@ def extract_data_from_batch(subdirectory: str, files_basename: str, data_filenam
     df_formatted.to_csv(f"data/{subdirectory}/{data_filename}", index=False)
 
 
-filename = "lfa_copperOFHC_22.hdf5"
+filename = "lfa_magnesium_22.hdf5"
 init_temp = 273.15 + 22
-therm_diff = 1.15e-4
-therm_cond = 418.
-length = 0.00312
+therm_diff = 0.54e-4
+therm_cond = 96.2
+length = 0.00352
 
 x_res = 25
 init_temps = np.full((25), init_temp, dtype=np.float64)
@@ -279,5 +279,7 @@ solver = FiniteDiffSolver1D(
     max_sim_time = 2.
 )
 
-solver.run_simulation(filename, max_runtime=300.)
-nondim_temp_plot(filename)
+# solver.run_simulation(filename, max_runtime=300.)
+# nondim_temp_plot(filename)
+
+nondim_temp_plot("lfa_aluminum_135", "LFA Plot for Aluminum at 135 degC")

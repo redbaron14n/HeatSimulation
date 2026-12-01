@@ -9,12 +9,16 @@ DIRECTORY = "Data/"
 OMEGA_HALFMAX = 1.38
 
 
-def nondim_temp_plot(filename: str):
+def nondim_temp_plot(filename: str, plot_title: str | None = None):
+
 
     data = DataHandler(filename)
     data.load_data()
 
     _fig, ax = plt.subplots(figsize=(10, 6))
+
+    if plot_title is not None:
+        plt.title(f"{plot_title}")
 
     ax.set_xlabel("Characteristic Time")
     ax.set_ylabel("Characteristic Temperature")
