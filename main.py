@@ -282,4 +282,4 @@ solver = FiniteDiffSolver1D(
 # solver.run_simulation(filename, max_runtime=300.)
 # nondim_temp_plot(filename)
 
-nondim_temp_plot("lfa_aluminum_135", "LFA Plot for Aluminum at 135 degC")
+nondim_temp_plot("lfa_ironArmco_22", "LFA Plot for Iron Armco at 22 degC")
