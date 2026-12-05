@@ -958,6 +958,37 @@ class FiniteDiffSolver1D:
             raise ValueError(f"Argument 'chunk_size' must be greater than 0. Passed {chunk_size}.")
 
 
+    def _get_htcs(self, time: float) -> tuple[float, float]:
+
+        pass
+
+
+    def _construct_right_side_vector(
+            self,
+            curr_temps: NDArray[np.float64],
+            diff_num: float,
+            nonlinear_coef: float,
+            time: float,
+            gasses: tuple[float, float],
+            emisses: tuple[float, float],
+            ambients: tuple[float, float],
+            b_vec: NDArray[np.float64]
+        ) -> NDArray[np.float64]:
+
+        left_int = curr_temps[:-2]
+        mid_int = curr_temps[1:-1]
+        right_int = curr_temps[2:]
+        b_vec[1:-1] = diff_num*left_int + 2*(1-diff_num)*mid_int + diff_num*right_int
+
+        htcs = self._get_htcs(time)
+        left_flux = htcs[0]*(curr_temps[0] - gasses[0]) + emisses[0]*BOLTZ*(curr_temps[0]**4 - ambients[0]**4)
+        right_flux = -htcs[1]*(curr_temps[-1] - gasses[1]) + emisses[1]*BOLTZ*(curr_temps[-1]**4 - ambients[1]**4)
+
+        b_vec[0] = (3 - 4*diff_num)*curr_temps[0] + (1 + 4*diff_num)*curr_temps[1] - 4*nonlinear_coef*left_flux
+        b_vec[-1] = (1 + 4*diff_num)*curr_temps[-2] + (3 - 4*diff_num)*curr_temps[-1] + 4*nonlinear_coef*right_flux
+        return b_vec
+
+
     def _construct_metadata(self, xstep: float, tstep: float) -> dict[str, float | tuple[float, float] | NDArray[np.float64]]:
 
         metadata: dict[str, float | tuple[float, float] | NDArray[np.float64]] = {
@@ -997,12 +1028,18 @@ class FiniteDiffSolver1D:
         file = DataHandler(save_to)
 
         xstep = self._length / (x_points - 1)
-
-        starttime = realtime = update_realtime = perf_counter()
-        tick = 0
+        diff_num = self._diff * tstep / (xstep**2)
+        nonlinear_coef = self._diff * tstep / (self._cond * xstep)
+        gasses = self._gas_temps
+        emisses = self._emis
+        ambients = self._ambient_temps
 
         old_temps = np.full(x_points, self._init_temp, dtype=np.float64)
         new_temps = np.empty_like(old_temps)
+        b_vector = np.copy(old_temps)
+
+        starttime = realtime = update_realtime = perf_counter()
+        tick = 0
 
         file.initialize_storage((x_points,), self._construct_metadata(xstep, tstep))
         save_buffer_times: list[float] = [0.]
@@ -1013,5 +1050,7 @@ class FiniteDiffSolver1D:
         while (rms > conv_tol) and (realtime - starttime <= max_runtime):
             tick += 1
             time = tick * tstep
+
+            b_vector = self._construct_right_side_vector(old_temps, diff_num, nonlinear_coef, time, gasses, emisses, ambients, b_vector)
 
             
