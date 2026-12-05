@@ -914,10 +914,10 @@ class FiniteDiffSolver1D:
     def _validate_sim_inputs(
             self,
             x_points: int,
-            t_res: float,
+            tstep: float,
+            save_every_n_steps: int,
             max_runtime: float,
             print_update_every: float,
-            diff_num: float,
             conv_tol: float,
             chunk_size: int
     ):
@@ -927,10 +927,15 @@ class FiniteDiffSolver1D:
         if x_points < 10:
             raise ValueError(f"Argument 'x_points' must be at least 10. Passed {x_points}.")
 
-        if not isinstance(t_res, float):
-            raise TypeError(f"Argument 't_res' must be of type float. Passed type {type(t_res)}.")
-        if t_res <= 0:
-            raise ValueError(f"Argument 't_res' must be greater than 0. Passed {t_res}.")
+        if not isinstance(tstep, float):
+            raise TypeError(f"Argument 'tstep' must be of type float. Passed type {type(tstep)}.")
+        if tstep <= 0:
+            raise ValueError(f"Argument 'tstep' must be greater than 0. Passed {tstep}.")
+
+        if not isinstance(save_every_n_steps, int):
+            raise TypeError(f"Argument 'save_every_n_steps' must be of type int. Passed type {type(x_points)}.")
+        if x_points < 1:
+            raise ValueError(f"Argument 'save_every_n_steps' must be at least 1. Passed {x_points}.")
 
         if not isinstance(max_runtime, float):
             raise TypeError(f"Argument 'max_runtime' must be of type float. Passed type {type(max_runtime)}.")
@@ -942,11 +947,6 @@ class FiniteDiffSolver1D:
         if print_update_every < 0:
             raise ValueError(f"Argument 'print_update_every' must be greater than or equal to 0. Passed {print_update_every}.")
 
-        if not isinstance(diff_num, float):
-            raise TypeError(f"Argument 'diff_num' must be of type float. Passed type {type(diff_num)}.")
-        if (diff_num <= 0) or (diff_num > 0.5):
-            raise ValueError(f"Argument 'diff_num' must be greater than 0 and less than or equal to 0.5 for numerical stability. Passed {diff_num}.")
-
         if not isinstance(conv_tol, float):
             raise TypeError(f"Argument 'conv_tol' must be of type float. Passed type {type(conv_tol)}.")
         if conv_tol <= 0:
@@ -956,15 +956,6 @@ class FiniteDiffSolver1D:
             raise TypeError(f"Argument 'chunk_size' must be of type int. Passed type {type(chunk_size)}.")
         if chunk_size <= 0:
             raise ValueError(f"Argument 'chunk_size' must be greater than 0. Passed {chunk_size}.")
-
-
-    def _calc_tstep(self, t_res: float, xstep: float, diff_num: float) -> float:
-
-        diff_tstep = diff_num * xstep**2 / self._diff
-        if t_res <= diff_tstep:
-            return t_res
-        scale_factor: float = 2**np.floor(np.log2(diff_tstep / t_res))
-        return t_res * scale_factor # Returns the largest number smaller than diff_tstep that is a binary divisor of t_res
 
 
     def _construct_metadata(self, xstep: float, tstep: float) -> dict[str, float | tuple[float, float] | NDArray[np.float64]]:
@@ -994,19 +985,18 @@ class FiniteDiffSolver1D:
         self,
         save_to: str,
         x_points: int = 25,
-        t_res: float = 2**-14,
+        tstep: float = 2**-14,
+        save_every_n_steps: int = 16,
         max_runtime: float = 600.,
         print_update_every: float = 60.,
-        diff_number: float = 0.1,
         conv_tol: float = 1e-6,
         chunk_size: int = 1000
     ):
 
-        self._validate_sim_inputs(x_points, t_res, max_runtime, print_update_every, diff_number, conv_tol, chunk_size)
+        self._validate_sim_inputs(x_points, tstep, save_every_n_steps, max_runtime, print_update_every, conv_tol, chunk_size)
         file = DataHandler(save_to)
 
         xstep = self._length / (x_points - 1)
-        tstep = self._calc_tstep(t_res, xstep, diff_number)
 
         starttime = realtime = update_realtime = perf_counter()
         tick = 0
