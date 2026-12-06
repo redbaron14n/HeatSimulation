@@ -995,8 +995,8 @@ class FiniteDiffSolver1D:
         indices = np.ceil(htc_kernel[:, 0] / tstep).astype(int)
         counts = np.diff(np.append(indices, steps))
         return np.column_stack((
-            np.arange(steps) * tstep,
-            np.repeat(kernel[:, 1:], counts, axis=0)
+            np.arange(steps, dtype=np.float64) * tstep,
+            np.repeat(htc_kernel[:, 1:], counts, axis=0),
         ))
         
 
