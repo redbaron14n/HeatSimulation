@@ -8,6 +8,7 @@ import numpy as np
 from domain.conductive_system_1D import ConductiveSystem1D
 from domain.domain_constants import *
 from numpy.typing import NDArray
+from scipy.linalg import solve_banded
 from services.data_handling import DataHandler
 from services.snapshot_buffer_dataclass import SnapshotBuffer
 from time import perf_counter
@@ -958,12 +959,29 @@ class FiniteDiffSolver1D:
             raise ValueError(f"Argument 'chunk_size' must be greater than 0. Passed {chunk_size}.")
 
 
+    def _construct_coef_matrix(self, x_points: int, diff_num: float) -> NDArray[np.float64]:
+
+        coef_matrix = np.zeros((x_points, x_points), dtype=np.float64)
+
+        coef_matrix[0, 0] = 3 + 4*diff_num
+        coef_matrix[-1, -1] = 3 + 4*diff_num
+        coef_matrix[0, 1] = 1 - 4*diff_num
+        coef_matrix[-1, -2] = 1 - 4*diff_num
+
+        for i in range(1, x_points-1):
+            coef_matrix[i, i-1] = -diff_num
+            coef_matrix[i, i] = 2*(1 + diff_num)
+            coef_matrix[i, i+1] = -diff_num
+
+        return coef_matrix
+
+
     def _get_htcs(self, time: float) -> tuple[float, float]:
 
         pass
 
 
-    def _construct_right_side_vector(
+    def _construct_b_vector(
             self,
             curr_temps: NDArray[np.float64],
             diff_num: float,
@@ -973,7 +991,7 @@ class FiniteDiffSolver1D:
             emisses: tuple[float, float],
             ambients: tuple[float, float],
             b_vec: NDArray[np.float64]
-        ) -> NDArray[np.float64]:
+    ) -> NDArray[np.float64]:
 
         left_int = curr_temps[:-2]
         mid_int = curr_temps[1:-1]
@@ -982,11 +1000,87 @@ class FiniteDiffSolver1D:
 
         htcs = self._get_htcs(time)
         left_flux = htcs[0]*(curr_temps[0] - gasses[0]) + emisses[0]*BOLTZ*(curr_temps[0]**4 - ambients[0]**4)
-        right_flux = -htcs[1]*(curr_temps[-1] - gasses[1]) + emisses[1]*BOLTZ*(curr_temps[-1]**4 - ambients[1]**4)
+        right_flux = -htcs[1]*(curr_temps[-1] - gasses[1]) - emisses[1]*BOLTZ*(curr_temps[-1]**4 - ambients[1]**4)
 
         b_vec[0] = (3 - 4*diff_num)*curr_temps[0] + (1 + 4*diff_num)*curr_temps[1] - 4*nonlinear_coef*left_flux
         b_vec[-1] = (1 + 4*diff_num)*curr_temps[-2] + (3 - 4*diff_num)*curr_temps[-1] + 4*nonlinear_coef*right_flux
         return b_vec
+
+
+    def _find_boundary_fluxes(
+            self,
+            left_temp: float,
+            right_temp: float,
+            time: float,
+            gasses: tuple[float, float],
+            emisses: tuple[float, float],
+            ambients: tuple[float, float]
+    ) -> tuple[float, float, float, float]:
+
+        htcs = self._get_htcs(time)
+        left_flux = htcs[0]*(left_temp - gasses[0]) + emisses[0]*BOLTZ*(left_temp**4 - ambients[0]**4)
+        right_flux = -htcs[1]*(right_temp - gasses[1]) - emisses[1]*BOLTZ*(right_temp**4 - ambients[1]**4)
+        left_deriv = htcs[0] + 4*emisses[0]*BOLTZ*left_temp**3
+        right_deriv = -htcs[1] - 4*emisses[1]*BOLTZ*right_temp**3
+        return left_flux, right_flux, left_deriv, right_deriv
+
+
+    def _solve_newton(
+            self,
+            old_temps: NDArray[np.float64],
+            x_points: int,
+            coef_matrix: NDArray[np.float64],
+            b_vector: NDArray[np.float64],
+            nonlinear_coef: float,
+            new_time: float,
+            gasses: tuple[float, float],
+            emisses: tuple[float, float],
+            ambients: tuple[float, float],
+            newton_tol: float,
+            max_iter: int
+    ) -> NDArray[np.float64]:
+
+        guess = old_temps.copy()
+        iteration = 0
+        residual_norm = np.inf
+        while iteration < max_iter:
+            iteration += 1
+
+            left_flux, right_flux, left_deriv, right_deriv = self._find_boundary_fluxes(
+                guess[0],
+                guess[-1],
+                new_time,
+                gasses,
+                emisses,
+                ambients
+            )
+            
+            residual = coef_matrix@guess - b_vector
+            residual[0] += 4*nonlinear_coef*left_flux
+            residual[-1] -= 4*nonlinear_coef*right_flux # Double-negative is intended
+
+            residual_norm = np.linalg.norm(residual, ord=np.inf)
+            residual_scale = max(1., np.linalg.norm(b_vector, ord=np.inf))
+
+            if residual_norm <= newton_tol*residual_scale:
+                return guess
+
+            jacobian = coef_matrix.copy()
+            jacobian[0, 0] += 4*nonlinear_coef*left_deriv
+            jacobian[-1, -1] -= 4*nonlinear_coef*right_deriv
+
+            banded_jacobian = np.zeros((3, x_points), dtype=np.float64)
+            banded_jacobian[0, 1:] = np.diag(jacobian, k=1)
+            banded_jacobian[1, :] = np.diag(jacobian)
+            banded_jacobian[2, :-1] = np.diag(jacobian, k=-1)
+
+            correction = solve_banded((1, 1), banded_jacobian, -residual)
+            guess += correction
+
+        raise RuntimeError(
+            f"Newton-Raphson failed to converge after {max_iter} iterations.\n\
+            Final residual: {residual_norm:.3e}"
+        )
 
 
     def _construct_metadata(self, xstep: float, tstep: float) -> dict[str, float | tuple[float, float] | NDArray[np.float64]]:
@@ -1007,6 +1101,11 @@ class FiniteDiffSolver1D:
         return metadata
 
 
+    def _print_update(self):
+
+        pass
+
+
     ####################
     # Public Methods
     ####################
@@ -1017,19 +1116,23 @@ class FiniteDiffSolver1D:
         save_to: str,
         x_points: int = 25,
         tstep: float = 2**-14,
-        save_every_n_steps: int = 16,
+        save_every_n_ticks: int = 16,
         max_runtime: float = 600.,
         print_update_every: float = 60.,
         conv_tol: float = 1e-6,
-        chunk_size: int = 1000
+        chunk_size: int = 1000,
+        newton_tol: float = 1e-10,
+        max_newton_iter: int = 20
     ):
 
-        self._validate_sim_inputs(x_points, tstep, save_every_n_steps, max_runtime, print_update_every, conv_tol, chunk_size)
+        self._validate_sim_inputs(x_points, tstep, save_every_n_ticks, max_runtime, print_update_every, conv_tol, chunk_size)
         file = DataHandler(save_to)
 
         xstep = self._length / (x_points - 1)
         diff_num = self._diff * tstep / (xstep**2)
         nonlinear_coef = self._diff * tstep / (self._cond * xstep)
+        coef_matrix = self._construct_coef_matrix(x_points, diff_num)
+
         gasses = self._gas_temps
         emisses = self._emis
         ambients = self._ambient_temps
@@ -1039,18 +1142,51 @@ class FiniteDiffSolver1D:
         b_vector = np.copy(old_temps)
 
         starttime = realtime = update_realtime = perf_counter()
-        tick = 0
+        old_sim_time = 0.
+        tick = ticks_since_save = 0
 
         file.initialize_storage((x_points,), self._construct_metadata(xstep, tstep))
         save_buffer_times: list[float] = [0.]
         save_buffer_temps: list[NDArray[np.float64]] = [old_temps.copy()]
-        time_last_saved = 0.
 
         rms = conv_tol + 1
         while (rms > conv_tol) and (realtime - starttime <= max_runtime):
             tick += 1
-            time = tick * tstep
+            ticks_since_save += 1
+            new_sim_time = tick * tstep
 
-            b_vector = self._construct_right_side_vector(old_temps, diff_num, nonlinear_coef, time, gasses, emisses, ambients, b_vector)
-
+            b_vector = self._construct_b_vector(
+                old_temps,
+                diff_num,
+                nonlinear_coef,
+                old_sim_time,
+                gasses,
+                emisses,
+                ambients,
+                b_vector
+            )
             
+            new_temps = self._solve_newton(
+                old_temps,
+                x_points,
+                coef_matrix,
+                b_vector,
+                nonlinear_coef,
+                new_sim_time,
+                gasses,
+                emisses,
+                ambients,
+                newton_tol,
+                max_newton_iter
+            )
+
+            if ticks_since_save >= save_every_n_ticks:
+                ticks_since_save = 0
+                save_buffer_times.append(new_sim_time)
+                save_buffer_temps.append(new_temps.copy())
+
+            if perf_counter() - update_realtime >= print_update_every:
+                update_realtime = perf_counter()
+                self._print_update()
+
+            # TODO; convergence handling
