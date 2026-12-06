@@ -836,8 +836,8 @@ class FiniteDiffSolver1D:
 
         if not isinstance(period, float):
             raise TypeError("Parameter 'chop_period' must be of type float.")
-        if period < np.max(self._htcs[:, 0]):
-            raise ValueError(f"Parameter 'chop_period' must be greater than the greatest value in the first column of parameter 'htc_kernel'. Passed {period} < {np.max(self._htcs[:, 0])}.")
+        if period <= np.max(self._htcs[:, 0]):
+            raise ValueError(f"Parameter 'chop_period' must be greater than the greatest value in the first column of parameter 'htc_kernel'. Passed {period} <= {np.max(self._htcs[:, 0])}.")
         self._period = period
 
 
@@ -917,6 +917,7 @@ class FiniteDiffSolver1D:
             x_points: int,
             tstep: float,
             save_every_n_steps: int,
+            min_sim_time: float,
             max_runtime: float,
             print_update_every: float,
             conv_tol: float,
@@ -932,11 +933,20 @@ class FiniteDiffSolver1D:
             raise TypeError(f"Argument 'tstep' must be of type float. Passed type {type(tstep)}.")
         if tstep <= 0:
             raise ValueError(f"Argument 'tstep' must be greater than 0. Passed {tstep}.")
+        period_steps_float = self._period / tstep
+        period_ticks = int(round(period_steps_float))
+        if not np.isclose(period_steps_float, period_ticks, rtol=0.):
+            raise ValueError("The quotient of the heating cycle period and the argument 'tstep' must be an integer.")
 
         if not isinstance(save_every_n_steps, int):
             raise TypeError(f"Argument 'save_every_n_steps' must be of type int. Passed type {type(x_points)}.")
         if x_points < 1:
             raise ValueError(f"Argument 'save_every_n_steps' must be at least 1. Passed {x_points}.")
+
+        if not isinstance(min_sim_time, float):
+            raise TypeError(f"Argument 'min_sim_time' must be of type float. Passed type {type(min_sim_time)}.")
+        if min_sim_time < 0:
+            raise ValueError(f"Argument 'min_sim_time' must be greater than or equal to 0. Passed {min_sim_time}.")
 
         if not isinstance(max_runtime, float):
             raise TypeError(f"Argument 'max_runtime' must be of type float. Passed type {type(max_runtime)}.")
@@ -975,6 +985,20 @@ class FiniteDiffSolver1D:
 
         return coef_matrix
 
+
+    def _construct_htc_map(self, htc_kernel: NDArray[np.float64], period: float, tstep: float) -> NDArray[np.float64]:
+
+        if period == 0.:
+            _period = htc_kernel[-1, 0]
+            period = tstep * (np.ceil(_period / tstep) + 1)
+        steps = int(round(period / tstep))
+        indices = np.ceil(htc_kernel[:, 0] / tstep).astype(int)
+        counts = np.diff(np.append(indices, steps))
+        return np.column_stack((
+            np.arange(steps) * tstep,
+            np.repeat(kernel[:, 1:], counts, axis=0)
+        ))
+        
 
     def _get_htcs(self, time: float) -> tuple[float, float]:
 
@@ -1117,6 +1141,7 @@ class FiniteDiffSolver1D:
         x_points: int = 25,
         tstep: float = 2**-14,
         save_every_n_ticks: int = 16,
+        min_sim_time: float = 10.,
         max_runtime: float = 600.,
         print_update_every: float = 60.,
         conv_tol: float = 1e-6,
@@ -1125,7 +1150,7 @@ class FiniteDiffSolver1D:
         max_newton_iter: int = 20
     ):
 
-        self._validate_sim_inputs(x_points, tstep, save_every_n_ticks, max_runtime, print_update_every, conv_tol, chunk_size)
+        self._validate_sim_inputs(x_points, tstep, save_every_n_ticks, min_sim_time, max_runtime, print_update_every, conv_tol, chunk_size)
         file = DataHandler(save_to)
 
         xstep = self._length / (x_points - 1)
@@ -1136,6 +1161,7 @@ class FiniteDiffSolver1D:
         gasses = self._gas_temps
         emisses = self._emis
         ambients = self._ambient_temps
+        htc_map = self._construct_htc_map(self._htcs, self._period, tstep)
 
         old_temps = np.full(x_points, self._init_temp, dtype=np.float64)
         new_temps = np.empty_like(old_temps)
@@ -1150,7 +1176,7 @@ class FiniteDiffSolver1D:
         save_buffer_temps: list[NDArray[np.float64]] = [old_temps.copy()]
 
         rms = conv_tol + 1
-        while (rms > conv_tol) and (realtime - starttime <= max_runtime):
+        while ((rms > conv_tol) or (old_sim_time < min_sim_time)) and (realtime - starttime <= max_runtime):
             tick += 1
             ticks_since_save += 1
             new_sim_time = tick * tstep
