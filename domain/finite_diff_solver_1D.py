@@ -13,7 +13,7 @@ from services.data_handling import DataHandler
 from services.snapshot_buffer_dataclass import SnapshotBuffer
 from time import perf_counter
 
-np.set_printoptions(linewidth=200, threshold=10)
+np.set_printoptions(linewidth=200, threshold=10, formatter={"float": lambda x: f"{x:8.3f}"})
 
 
 # class FiniteDiffSolver1D:
@@ -836,8 +836,8 @@ class FiniteDiffSolver1D:
 
         if not isinstance(period, float):
             raise TypeError("Parameter 'chop_period' must be of type float.")
-        if period <= np.max(self._htcs[:, 0]):
-            raise ValueError(f"Parameter 'chop_period' must be greater than the greatest value in the first column of parameter 'htc_kernel'. Passed {period} <= {np.max(self._htcs[:, 0])}.")
+        if (period != 0.) and (period <= np.max(self._htcs[:, 0])):
+            raise ValueError(f"Parameter 'chop_period' must be 0. or greater than the greatest value in the first column of parameter 'htc_kernel'. Passed {period} <= {np.max(self._htcs[:, 0])}.")
         self._period = period
 
 
@@ -936,7 +936,7 @@ class FiniteDiffSolver1D:
         period_steps_float = self._period / tstep
         period_ticks = int(round(period_steps_float))
         if not np.isclose(period_steps_float, period_ticks, rtol=0.):
-            raise ValueError("The quotient of the heating cycle period and the argument 'tstep' must be an integer.")
+            raise ValueError("The quotient of the heating cycle period and the argument 'tstep' must be a whole number.")
 
         if not isinstance(save_every_n_steps, int):
             raise TypeError(f"Argument 'save_every_n_steps' must be of type int. Passed type {type(x_points)}.")
@@ -986,23 +986,26 @@ class FiniteDiffSolver1D:
         return coef_matrix
 
 
-    def _construct_htc_map(self, htc_kernel: NDArray[np.float64], period: float, tstep: float) -> NDArray[np.float64]:
+    def _construct_htc_map(self, htc_kernel: NDArray[np.float64], period: float, tstep: float) -> tuple[NDArray[np.float64], int]:
 
         if period == 0.:
             _period = htc_kernel[-1, 0]
-            period = tstep * (np.ceil(_period / tstep) + 1)
+            period = tstep * (np.ceil(_period / tstep) + 1) # Does not globally redefine period. Just used here as "time value that encompasses the kernel"
         steps = int(round(period / tstep))
         indices = np.ceil(htc_kernel[:, 0] / tstep).astype(int)
         counts = np.diff(np.append(indices, steps))
-        return np.column_stack((
+        htc_map = np.column_stack((
             np.arange(steps, dtype=np.float64) * tstep,
             np.repeat(htc_kernel[:, 1:], counts, axis=0),
         ))
-        
+        return htc_map, steps
 
-    def _get_htcs(self, time: float) -> tuple[float, float]:
 
-        pass
+    def _get_htcs(self, htc_map: NDArray[np.float64], tick: int, map_ticks: int) -> NDArray[np.float64]:
+
+        if tick >= map_ticks:
+            return htc_map[-1, 1:]
+        return htc_map[tick, 1:]
 
 
     def _construct_b_vector(
@@ -1011,6 +1014,7 @@ class FiniteDiffSolver1D:
             diff_num: float,
             nonlinear_coef: float,
             time: float,
+            htcs: NDArray[np.float64],
             gasses: tuple[float, float],
             emisses: tuple[float, float],
             ambients: tuple[float, float],
@@ -1022,9 +1026,8 @@ class FiniteDiffSolver1D:
         right_int = curr_temps[2:]
         b_vec[1:-1] = diff_num*left_int + 2*(1-diff_num)*mid_int + diff_num*right_int
 
-        htcs = self._get_htcs(time)
-        left_flux = htcs[0]*(curr_temps[0] - gasses[0]) + emisses[0]*BOLTZ*(curr_temps[0]**4 - ambients[0]**4)
-        right_flux = -htcs[1]*(curr_temps[-1] - gasses[1]) - emisses[1]*BOLTZ*(curr_temps[-1]**4 - ambients[1]**4)
+        left_flux: float = htcs[0]*(curr_temps[0] - gasses[0]) + emisses[0]*BOLTZ*(curr_temps[0]**4 - ambients[0]**4)
+        right_flux: float = -htcs[1]*(curr_temps[-1] - gasses[1]) - emisses[1]*BOLTZ*(curr_temps[-1]**4 - ambients[1]**4)
 
         b_vec[0] = (3 - 4*diff_num)*curr_temps[0] + (1 + 4*diff_num)*curr_temps[1] - 4*nonlinear_coef*left_flux
         b_vec[-1] = (1 + 4*diff_num)*curr_temps[-2] + (3 - 4*diff_num)*curr_temps[-1] + 4*nonlinear_coef*right_flux
@@ -1035,17 +1038,16 @@ class FiniteDiffSolver1D:
             self,
             left_temp: float,
             right_temp: float,
-            time: float,
+            htcs: NDArray[np.float64],
             gasses: tuple[float, float],
             emisses: tuple[float, float],
             ambients: tuple[float, float]
     ) -> tuple[float, float, float, float]:
 
-        htcs = self._get_htcs(time)
-        left_flux = htcs[0]*(left_temp - gasses[0]) + emisses[0]*BOLTZ*(left_temp**4 - ambients[0]**4)
-        right_flux = -htcs[1]*(right_temp - gasses[1]) - emisses[1]*BOLTZ*(right_temp**4 - ambients[1]**4)
-        left_deriv = htcs[0] + 4*emisses[0]*BOLTZ*left_temp**3
-        right_deriv = -htcs[1] - 4*emisses[1]*BOLTZ*right_temp**3
+        left_flux: float = htcs[0]*(left_temp - gasses[0]) + emisses[0]*BOLTZ*(left_temp**4 - ambients[0]**4)
+        right_flux: float = -htcs[1]*(right_temp - gasses[1]) - emisses[1]*BOLTZ*(right_temp**4 - ambients[1]**4)
+        left_deriv: float = htcs[0] + 4*emisses[0]*BOLTZ*left_temp**3
+        right_deriv: float = -htcs[1] - 4*emisses[1]*BOLTZ*right_temp**3
         return left_flux, right_flux, left_deriv, right_deriv
 
 
@@ -1056,7 +1058,7 @@ class FiniteDiffSolver1D:
             coef_matrix: NDArray[np.float64],
             b_vector: NDArray[np.float64],
             nonlinear_coef: float,
-            new_time: float,
+            htcs: NDArray[np.float64],
             gasses: tuple[float, float],
             emisses: tuple[float, float],
             ambients: tuple[float, float],
@@ -1073,7 +1075,7 @@ class FiniteDiffSolver1D:
             left_flux, right_flux, left_deriv, right_deriv = self._find_boundary_fluxes(
                 guess[0],
                 guess[-1],
-                new_time,
+                htcs,
                 gasses,
                 emisses,
                 ambients
@@ -1125,9 +1127,10 @@ class FiniteDiffSolver1D:
         return metadata
 
 
-    def _print_update(self):
+    def _print_update(self, sim_time: float, temps: NDArray[np.float64], runtime: float, rms: float, tick: int):
 
-        pass
+        print(f"T+{sim_time:.3f}s, R+{runtime:.3f}s, RMS={rms:.5g}, Averaging {tick/runtime:.3f} ticks/s\n\
+        {temps}")
 
 
     ####################
@@ -1158,34 +1161,43 @@ class FiniteDiffSolver1D:
         nonlinear_coef = self._diff * tstep / (self._cond * xstep)
         coef_matrix = self._construct_coef_matrix(x_points, diff_num)
 
+        period = self._period
+        period_ticks = int(period / tstep)
+
         gasses = self._gas_temps
         emisses = self._emis
         ambients = self._ambient_temps
-        htc_map = self._construct_htc_map(self._htcs, self._period, tstep)
+        htc_map, map_ticks = self._construct_htc_map(self._htcs, period, tstep)
+        old_htcs = self._get_htcs(htc_map, 0, map_ticks)
 
         old_temps = np.full(x_points, self._init_temp, dtype=np.float64)
-        new_temps = np.empty_like(old_temps)
         b_vector = np.copy(old_temps)
 
-        starttime = realtime = update_realtime = perf_counter()
-        old_sim_time = 0.
-        tick = ticks_since_save = 0
+        starttime = update_realtime = perf_counter()
+        old_sim_time = runtime = 0.
+        tick = cycle_tick = ticks_since_save = 0
 
         file.initialize_storage((x_points,), self._construct_metadata(xstep, tstep))
         save_buffer_times: list[float] = [0.]
         save_buffer_temps: list[NDArray[np.float64]] = [old_temps.copy()]
 
         rms = conv_tol + 1
-        while ((rms > conv_tol) or (old_sim_time < min_sim_time)) and (realtime - starttime <= max_runtime):
+        while ((rms > conv_tol) or (old_sim_time < min_sim_time)) and (runtime <= max_runtime):
             tick += 1
             ticks_since_save += 1
             new_sim_time = tick * tstep
+
+            cycle_tick += 1
+            if (period_ticks > 0) and (cycle_tick >= period_ticks):
+                cycle_tick -= period_ticks
+            new_htcs = self._get_htcs(htc_map, cycle_tick, map_ticks)
 
             b_vector = self._construct_b_vector(
                 old_temps,
                 diff_num,
                 nonlinear_coef,
                 old_sim_time,
+                old_htcs,
                 gasses,
                 emisses,
                 ambients,
@@ -1198,7 +1210,7 @@ class FiniteDiffSolver1D:
                 coef_matrix,
                 b_vector,
                 nonlinear_coef,
-                new_sim_time,
+                new_htcs,
                 gasses,
                 emisses,
                 ambients,
@@ -1211,8 +1223,13 @@ class FiniteDiffSolver1D:
                 save_buffer_times.append(new_sim_time)
                 save_buffer_temps.append(new_temps.copy())
 
+            # TODO; convergence handling
+
+            runtime = perf_counter() - starttime
             if perf_counter() - update_realtime >= print_update_every:
                 update_realtime = perf_counter()
-                self._print_update()
+                self._print_update(new_sim_time, new_temps, runtime, rms, tick)
 
-            # TODO; convergence handling
+            old_sim_time = new_sim_time
+            old_temps = new_temps
+            old_htcs = new_htcs
