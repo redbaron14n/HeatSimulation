@@ -700,8 +700,8 @@ class FiniteDiffSolver1D:
         self.emissivities = emissivities
         self.length = length
         self.htc_kernel = htc_kernel
-        self.chop_period = chop_period
         self.gas_temps_kernel = gas_temps_kernel
+        self.chop_period = chop_period
         self.ambient_temps = ambient_temps
         self.initial_temp = initial_temp
 
@@ -1133,10 +1133,18 @@ class FiniteDiffSolver1D:
         return metadata
 
 
-    def _print_update(self, sim_time: float, temps: NDArray[np.float64], runtime: float, rms: float, tick: int):
+    def _print_update(self, sim_time: float, temps: NDArray[np.float64], runtime: float, roc: float, tick: int):
 
-        print(f"Tick {tick:,.0f}: T+{sim_time:.3f}s, R+{runtime:.3f}s, RMS={rms:.5g}, Averaging {tick/runtime:.3f} ticks/s\n\
+        print(f"Tick {tick:,.0f}: T+{sim_time:.3f}s, R+{runtime:.3f}s, RoC={roc:.5g}K/s, Averaging {tick/runtime:.3f}ticks/s\n\
         {temps}")
+
+
+    def _print_summary(self, converged: bool, conv_tol: float, runtime: float, tick: int, final_temps: NDArray[np.float64]):
+
+        if converged:
+            print(f"Simulation converged to RoC<={conv_tol:.5e}K/s in {runtime:.3f}s and {tick:,.0f} ticks.")
+            print(f"Averaged {tick/runtime:.3f}ticks/s.")
+            print(f"Final Temperature Distribution [K]:\n{final_temps}")
 
 
     ####################
@@ -1153,11 +1161,27 @@ class FiniteDiffSolver1D:
         min_sim_time: float = 10.,
         max_runtime: float = 600.,
         print_update_every: float = 60.,
-        conv_tol: float = 1e-6,
+        conv_tol: float = 0.01,
         chunk_size: int = 1000,
         newton_tol: float = 1e-10,
         max_newton_iter: int = 20
     ):
+
+        """
+        Numerically solves the transient heat PDE for the described system.
+
+        :param save_to: The .hdf5 file to save the data to.
+        :param x_points: The number of spatial points to use in the simulation. Defaults to 25. Must be at least 10.
+        :param tstep: The size of the time step to use in the simulation in seconds. Recommended to keep this binary to avoid floating point roundoff issues. Default is 2e-14.
+        :param save_every_n_ticks: How often to save data to the file. Higher numbers means fewer data points are saved, saving on file size. Default is 16.
+        :param min_sim_time: The minimum amount of simulation time in seconds the solver may run for before it may stop. Default is 10s.
+        :param max_runtime: The maximum amount of real time in seconds the solver may run for before it must stop. Default is 600s. Must be greater than 'min_sim_time'.
+        :param print_update_every: The amount of real time in seconds that must pass before the solver prints an update on its progress. Default is 60s.
+        :param conv_tol: The maximum value the average magnitude of the change in temperatures per second may take in K/s before the system declares convergence. Default is 0.01K/s.
+        :param chunk_size: How many data points to write to the file at a time. Smaller values slow the solver down while larger numbers take more memory. Default is 1000.
+        :param newton_conv: The convergence tolerance of the solver when finding the temperature distribution at the next time step. Default is 1e-10.
+        :param max_newton_iter: The maximum number of iterations the newton solver may attempt before declaring a runtime error. Default is 20.
+        """
 
         self._validate_sim_inputs(x_points, tstep, save_every_n_ticks, min_sim_time, max_runtime, print_update_every, conv_tol, chunk_size)
         file = DataHandler(save_to)
@@ -1178,6 +1202,7 @@ class FiniteDiffSolver1D:
         old_htcs = self._get_vals_from_map(htc_map, 0, htc_map_ticks)
         old_gasses = self._get_vals_from_map(gas_map, 0, gas_map_ticks)
         old_temps = np.full(x_points, self._init_temp, dtype=np.float64)
+        new_temps = np.empty_like(old_temps)
         b_vector = np.copy(old_temps)
 
         starttime = update_realtime = perf_counter()
@@ -1192,8 +1217,13 @@ class FiniteDiffSolver1D:
             space_left = chunk_size - 1
         )
 
-        rms = conv_tol + 1
-        while ((rms > conv_tol) or (old_sim_time < min_sim_time)) and (runtime <= max_runtime):
+        prev_cycle = old_temps.copy()
+        roc = conv_tol + 1
+        roc_factor = 1/tstep if (period == 0.) else 1/period
+
+        converged = False
+        sim_ended = ((roc < conv_tol) and (old_sim_time >= min_sim_time)) or (runtime > max_runtime)
+        while not sim_ended:
             tick += 1
             ticks_since_save += 1
             new_sim_time = tick * tstep
@@ -1229,7 +1259,21 @@ class FiniteDiffSolver1D:
                 max_newton_iter
             )
 
-            if ticks_since_save >= save_every_n_ticks:
+            if period_ticks == 0:
+                roc: float = np.sqrt(np.mean((new_temps - old_temps)**2))*roc_factor # Average absolute change in node temp. per second
+            elif cycle_tick == 0:
+                roc: float = np.sqrt(np.mean((new_temps - prev_cycle)**2))*roc_factor
+                prev_cycle = new_temps.copy()
+
+            runtime = perf_counter() - starttime
+            if perf_counter() - update_realtime >= print_update_every:
+                update_realtime = perf_counter()
+                self._print_update(new_sim_time, new_temps, runtime, roc, tick)
+
+            converged = (roc < conv_tol)
+            sim_ended = ((roc < conv_tol) and (old_sim_time >= min_sim_time)) or (runtime > max_runtime)
+
+            if sim_ended or (ticks_since_save >= save_every_n_ticks):
                 ticks_since_save = 0
                 buffer.times.append(new_sim_time)
                 buffer.temps.append(new_temps.copy())
@@ -1244,17 +1288,10 @@ class FiniteDiffSolver1D:
                 buffer.temps.clear()
                 buffer.space_left = chunk_size
 
-            # TODO; convergence handling
-            # Make sure to save the last data point too
-
-            runtime = perf_counter() - starttime
-            if perf_counter() - update_realtime >= print_update_every:
-                update_realtime = perf_counter()
-                self._print_update(new_sim_time, new_temps, runtime, rms, tick)
-
             old_sim_time = new_sim_time
             old_temps = new_temps
             old_htcs = new_htcs
+            old_gasses = new_gasses
 
         if buffer.space_left < chunk_size:
             file.append_snapshots(
@@ -1262,3 +1299,4 @@ class FiniteDiffSolver1D:
                 np.array(buffer.temps)
             )
         file.close()
+        self._print_summary(converged, conv_tol, runtime, tick, new_temps)
