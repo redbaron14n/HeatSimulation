@@ -6,6 +6,4 @@ from numpy import float64
 class SnapshotBuffer:
     times: list[float]
     temps: list[NDArray[float64]]
-    size: int
-    last_saved: NDArray[float64]
-    last_saved_time: float
+    space_left: int

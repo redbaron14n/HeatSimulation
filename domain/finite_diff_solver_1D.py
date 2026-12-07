@@ -1112,6 +1112,7 @@ class FiniteDiffSolver1D:
     def _construct_metadata(self, xstep: float, tstep: float) -> dict[str, float | tuple[float, float] | NDArray[np.float64]]:
 
         metadata: dict[str, float | tuple[float, float] | NDArray[np.float64]] = {
+            "dim": int(1),
             "dx": xstep,
             "dt": tstep,
             "length": self._length,
@@ -1129,7 +1130,7 @@ class FiniteDiffSolver1D:
 
     def _print_update(self, sim_time: float, temps: NDArray[np.float64], runtime: float, rms: float, tick: int):
 
-        print(f"T+{sim_time:.3f}s, R+{runtime:.3f}s, RMS={rms:.5g}, Averaging {tick/runtime:.3f} ticks/s\n\
+        print(f"Tick {tick:,.0f}: T+{sim_time:.3f}s, R+{runtime:.3f}s, RMS={rms:.5g}, Averaging {tick/runtime:.3f} ticks/s\n\
         {temps}")
 
 
@@ -1178,8 +1179,12 @@ class FiniteDiffSolver1D:
         tick = cycle_tick = ticks_since_save = 0
 
         file.initialize_storage((x_points,), self._construct_metadata(xstep, tstep))
-        save_buffer_times: list[float] = [0.]
-        save_buffer_temps: list[NDArray[np.float64]] = [old_temps.copy()]
+
+        buffer = SnapshotBuffer(
+            times = [0.],
+            temps = [old_temps.copy()],
+            space_left = chunk_size - 1
+        )
 
         rms = conv_tol + 1
         while ((rms > conv_tol) or (old_sim_time < min_sim_time)) and (runtime <= max_runtime):
@@ -1220,10 +1225,21 @@ class FiniteDiffSolver1D:
 
             if ticks_since_save >= save_every_n_ticks:
                 ticks_since_save = 0
-                save_buffer_times.append(new_sim_time)
-                save_buffer_temps.append(new_temps.copy())
+                buffer.times.append(new_sim_time)
+                buffer.temps.append(new_temps.copy())
+                buffer.space_left -= 1
+
+            if buffer.space_left <= 0:
+                file.append_snapshots(
+                    np.array(buffer.times),
+                    np.array(buffer.temps)
+                )
+                buffer.times.clear()
+                buffer.temps.clear()
+                buffer.space_left = chunk_size
 
             # TODO; convergence handling
+            # Make sure to save the last data point too
 
             runtime = perf_counter() - starttime
             if perf_counter() - update_realtime >= print_update_every:
@@ -1233,3 +1249,10 @@ class FiniteDiffSolver1D:
             old_sim_time = new_sim_time
             old_temps = new_temps
             old_htcs = new_htcs
+
+        if buffer.space_left < chunk_size:
+            file.append_snapshots(
+                np.array(buffer.times),
+                np.array(buffer.temps)
+            )
+        file.close()

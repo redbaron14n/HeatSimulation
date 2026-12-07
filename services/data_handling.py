@@ -372,7 +372,7 @@ class DataHandler():
         self._snapshot_count: int = 0
 
 
-    def load_data(self):
+    def load_data_legacy(self):
 
         """
         Loads the stored data from the file into the object.
@@ -396,6 +396,16 @@ class DataHandler():
             self._period = cast(float, f.attrs["period"])
             self._set_extrema()
         print("Successfully loaded data.")
+
+
+    def load_data(self):
+
+        print(f"Loading temperature data from {self._filepath}...")
+        with File(str(self._filepath), "r") as f:
+            self._times = np.array(f["times"], dtype=np.float64)
+            self._temps = np.array(f["temps"], dtype=np.float64)
+        print("Successfully loaded data.")
+
 
 
     def append_snapshots(self, times: NDArray[np.float64], temps: NDArray[np.float64]):
