@@ -677,8 +677,8 @@ class FiniteDiffSolver1D:
         emissivities: tuple[float, float],
         length: float,
         htc_kernel: NDArray[np.float64],
+        gas_temps_kernel: NDArray[np.float64],
         chop_period: float,
-        gas_temps: tuple[float, float],
         ambient_temps: tuple[float, float],
         initial_temp: float
     ):
@@ -689,8 +689,8 @@ class FiniteDiffSolver1D:
         :param emissivites: A tuple of the left- and right-side emissivities of the material.
         :param length: The length of the sample in meters.
         :param htc_kernel: A 2D, three column array where the first column represents time and the second and third columns represent the heat transfer coefficients in W/m^2/K of the left and right sides at that time.
+        :param gas_temps_kernel: A 2D, three column array where the first column represents time and the second and third columns represent the temperatures in Kelvin of the environment immediately beyond the left and right sides at that time.
         :param chop_period: The period of the chopper motion.
-        :param gas_temps: A tuple of the left- and right-side gas temperatures in Kelvin.
         :param ambient_temps: A tuple of the left- and right-side ambient temperatures in Kelvin.
         :param initial_temp: The initial temperature of the sample in Kelvin.
         """
@@ -701,7 +701,7 @@ class FiniteDiffSolver1D:
         self.length = length
         self.htc_kernel = htc_kernel
         self.chop_period = chop_period
-        self.gas_temps = gas_temps
+        self.gas_temps_kernel = gas_temps_kernel
         self.ambient_temps = ambient_temps
         self.initial_temp = initial_temp
 
@@ -822,6 +822,33 @@ class FiniteDiffSolver1D:
 
 
     @property
+    def gas_temps_kernel(self) -> NDArray[np.float64]:
+
+        """
+        A 2D, three column array where the first column represents time and the second and third columns represent the temperatures in Kelvin of the environment immediately beyond the left and right sides at that time.
+        """
+
+        return self._gas_kernel
+
+
+    @gas_temps_kernel.setter
+    def gas_temps_kernel(self, kernel: NDArray[np.float64]):
+
+        if not isinstance(kernel, np.ndarray):
+            raise TypeError("Parameter 'gas_temps_kernel' must be of type np.ndarray.")
+        if kernel.ndim != 2:
+            raise ValueError(f"Parameter 'gas_temps_kernel' must be a 2D array. Passed shape {kernel.shape}.")
+        if kernel.shape[1] != 3:
+            raise ValueError(f"Parameter 'gas_temps_kernel' must contain three columns. Passed shape {kernel.shape}.")
+        kernel = kernel[kernel[:, 0].argsort()]
+        if np.min(kernel) < 0:
+            raise ValueError(f"Parameter 'gas_temps_kernel' may only contain non-negative values. Tried value {np.min(kernel)} in position {np.argmin(kernel)}.")
+        if kernel[:, 0].size != np.unique(kernel[:, 0]).size:
+            raise ValueError(f"Parameter 'gas_temps_kernel' may only contain unique values in its first column. Passed {kernel[:, 0]}.")
+        self._gas_kernel = kernel
+
+
+    @property
     def chop_period(self) -> float:
 
         """
@@ -838,30 +865,9 @@ class FiniteDiffSolver1D:
             raise TypeError("Parameter 'chop_period' must be of type float.")
         if (period != 0.) and (period <= np.max(self._htcs[:, 0])):
             raise ValueError(f"Parameter 'chop_period' must be 0. or greater than the greatest value in the first column of parameter 'htc_kernel'. Passed {period} <= {np.max(self._htcs[:, 0])}.")
+        if (period != 0.) and (period <= np.max(self._gas_kernel[:, 0])):
+            raise ValueError(f"Parameter 'chop_period' must be 0. or greater than the greatest value in the first column of parameter 'gas_temps_kernel'. Passed {period} <= {np.max(self._gas_kernel[:, 0])}.")
         self._period = period
-
-
-    @property
-    def gas_temps(self) -> tuple[float, float]:
-
-        """
-        A tuple of the left- and right-side gas temperatures in Kelvin.
-        """
-
-        return self._gas_temps
-
-
-    @gas_temps.setter
-    def gas_temps(self, temps: tuple[float, float]):
-
-        if len(temps) != 2:
-            raise ValueError(f"Parameter 'gas_temps' must be a tuple of length 2. Tried length {len(temps)}.")
-        if not (isinstance(temps[0], float) and isinstance(temps[1], float)):
-            raise ValueError(f"Parameter 'gas_temps' must only include floats. Contains types {type(temps[0])} and {type(temps[1])}.")
-        for temps_val in temps:
-            if temps_val < 0:
-                raise ValueError(f"Parameter 'gas_temps' may only contain non-negative values. Contains value {temps_val}.")
-        self._gas_temps = temps
 
 
     @property
@@ -986,26 +992,26 @@ class FiniteDiffSolver1D:
         return coef_matrix
 
 
-    def _construct_htc_map(self, htc_kernel: NDArray[np.float64], period: float, tstep: float) -> tuple[NDArray[np.float64], int]:
+    def _construct_map(self, kernel: NDArray[np.float64], period: float, tstep: float) -> tuple[NDArray[np.float64], int]:
 
         if period == 0.:
-            _period = htc_kernel[-1, 0]
+            _period = kernel[-1, 0]
             period = tstep * (np.ceil(_period / tstep) + 1) # Does not globally redefine period. Just used here as "time value that encompasses the kernel"
         steps = int(round(period / tstep))
-        indices = np.ceil(htc_kernel[:, 0] / tstep).astype(int)
+        indices = np.ceil(kernel[:, 0] / tstep).astype(int)
         counts = np.diff(np.append(indices, steps))
-        htc_map = np.column_stack((
+        value_map = np.column_stack((
             np.arange(steps, dtype=np.float64) * tstep,
-            np.repeat(htc_kernel[:, 1:], counts, axis=0),
+            np.repeat(kernel[:, 1:], counts, axis=0),
         ))
-        return htc_map, steps
+        return value_map, steps
 
 
-    def _get_htcs(self, htc_map: NDArray[np.float64], tick: int, map_ticks: int) -> NDArray[np.float64]:
+    def _get_vals_from_map(self, value_map: NDArray[np.float64], tick: int, map_ticks: int) -> NDArray[np.float64]:
 
         if tick >= map_ticks:
-            return htc_map[-1, 1:]
-        return htc_map[tick, 1:]
+            return value_map[-1, 1:]
+        return value_map[tick, 1:]
 
 
     def _construct_b_vector(
@@ -1013,9 +1019,8 @@ class FiniteDiffSolver1D:
             curr_temps: NDArray[np.float64],
             diff_num: float,
             nonlinear_coef: float,
-            time: float,
             htcs: NDArray[np.float64],
-            gasses: tuple[float, float],
+            gasses: NDArray[np.float64],
             emisses: tuple[float, float],
             ambients: tuple[float, float],
             b_vec: NDArray[np.float64]
@@ -1039,7 +1044,7 @@ class FiniteDiffSolver1D:
             left_temp: float,
             right_temp: float,
             htcs: NDArray[np.float64],
-            gasses: tuple[float, float],
+            gasses: NDArray[np.float64],
             emisses: tuple[float, float],
             ambients: tuple[float, float]
     ) -> tuple[float, float, float, float]:
@@ -1059,7 +1064,7 @@ class FiniteDiffSolver1D:
             b_vector: NDArray[np.float64],
             nonlinear_coef: float,
             htcs: NDArray[np.float64],
-            gasses: tuple[float, float],
+            gasses: NDArray[np.float64],
             emisses: tuple[float, float],
             ambients: tuple[float, float],
             newton_tol: float,
@@ -1121,7 +1126,7 @@ class FiniteDiffSolver1D:
             "init_temp": self._init_temp,
             "emis": self._emis,
             "htcs": self._htcs,
-            "gas_temps": self._gas_temps,
+            "gas_temps": self._gas_kernel,
             "ambient_temps": self._ambient_temps,
             "period": self._period
         }
@@ -1165,12 +1170,13 @@ class FiniteDiffSolver1D:
         period = self._period
         period_ticks = int(period / tstep)
 
-        gasses = self._gas_temps
         emisses = self._emis
         ambients = self._ambient_temps
-        htc_map, map_ticks = self._construct_htc_map(self._htcs, period, tstep)
-        old_htcs = self._get_htcs(htc_map, 0, map_ticks)
+        htc_map, htc_map_ticks = self._construct_map(self._htcs, period, tstep)
+        gas_map, gas_map_ticks = self._construct_map(self._gas_kernel, period, tstep)
 
+        old_htcs = self._get_vals_from_map(htc_map, 0, htc_map_ticks)
+        old_gasses = self._get_vals_from_map(gas_map, 0, gas_map_ticks)
         old_temps = np.full(x_points, self._init_temp, dtype=np.float64)
         b_vector = np.copy(old_temps)
 
@@ -1195,15 +1201,15 @@ class FiniteDiffSolver1D:
             cycle_tick += 1
             if (period_ticks > 0) and (cycle_tick >= period_ticks):
                 cycle_tick -= period_ticks
-            new_htcs = self._get_htcs(htc_map, cycle_tick, map_ticks)
+            new_htcs = self._get_vals_from_map(htc_map, cycle_tick, htc_map_ticks)
+            new_gasses = self._get_vals_from_map(gas_map, cycle_tick, gas_map_ticks)
 
             b_vector = self._construct_b_vector(
                 old_temps,
                 diff_num,
                 nonlinear_coef,
-                old_sim_time,
                 old_htcs,
-                gasses,
+                old_gasses,
                 emisses,
                 ambients,
                 b_vector
@@ -1216,7 +1222,7 @@ class FiniteDiffSolver1D:
                 b_vector,
                 nonlinear_coef,
                 new_htcs,
-                gasses,
+                new_gasses,
                 emisses,
                 ambients,
                 newton_tol,
