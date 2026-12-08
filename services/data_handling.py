@@ -30,6 +30,7 @@ class DataHandler():
         self._times: NDArray[np.float64] | None = None
         self._temps: NDArray[np.float64] | None = None
         self._init_temps: NDArray[np.float64] | None = None
+        self._init_temp: float | None = None
         self._length: float | None = None
         self._extrema: NDArray[np.float64] | None
         self._diff: float | None = None
@@ -106,6 +107,23 @@ class DataHandler():
             raise RuntimeError("File is not open.")
         self._init_temps = temps
         self._file.attrs["init_temps"] = temps
+
+
+    @property
+    def init_temp(self) -> float:
+
+        if self._init_temp is None:
+            raise ValueError("No data has been loaded.")
+        return self._init_temp
+    
+
+    @init_temp.setter
+    def init_temp(self, temp: float):
+
+        if self._file is None:
+            raise RuntimeError("File is not open.")
+        self._init_temp = temp
+        self._file.attrs["init_temp"] = temp
     
 
     @property
@@ -415,7 +433,10 @@ class DataHandler():
             self._temps = np.array(f["temps"], dtype=np.float64)
             self._length = cast(float, f.attrs["length"])
             self._period = cast(float, f.attrs["period"])
-            self._set_extrema()
+            self._diff = cast(float, f.attrs["diff"])
+            self._init_temp = cast(float, f.attrs["init_temp"])
+            if self._period != 0:
+                self._set_extrema()
         print("Successfully loaded data.")
 
 

@@ -7,8 +7,7 @@ from pathlib import Path
 from time import perf_counter
 from traceback import print_exc
 from typing import cast
-from visualizer import *
-from services.lfa_visualizer import *
+from services.visualizer import *
 import numpy as np
 import pandas as pd
 
@@ -274,7 +273,8 @@ chop_pers = 1.2, 1.5, 2.
 # extract_data_from_batch("batch2", "trial", "batch2_data2.csv")
 
 step_size = 2**-14
-ambient_temp = 273.15 + 135.
+ambient_temp = 273.15 + 22.
+filename = "lfa_silver_22_2.hdf5"
 htc_kernel = np.array([
     [0., 10000., 0.],
     [step_size, 0., 0.]
@@ -284,9 +284,9 @@ gas_kernel = np.array([
     [step_size, ambient_temp, ambient_temp]
 ], dtype=np.float64)
 
-solver = FiniteDiffSolver1D(0.89e-4, 221.7, (0., 0.), 0.00352, htc_kernel, gas_kernel, 0., (ambient_temp, ambient_temp), ambient_temp)
-solver.run_solver("test.hdf5", conv_tol=1e-6, save_every_n_ticks=1, min_sim_time=0.)
+solver = FiniteDiffSolver1D(1.61e-4, 397.5, (0., 0.), 0.00322, htc_kernel, gas_kernel, 0., (ambient_temp, ambient_temp), ambient_temp)
+solver.run_solver(filename, conv_tol=1e-6, save_every_n_ticks=1, min_sim_time=0.)
 
-file = DataHandler("test.hdf5")
+file = DataHandler(filename)
 file.load_data()
-front_and_back_temp_plot(file)
+nondim_temp_plot(file)
