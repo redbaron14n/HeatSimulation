@@ -121,7 +121,7 @@ def _lfa_fourier(x_space: NDArray[np.float64], num_terms: int) -> NDArray[np.flo
     return fourier_approx
 
 
-def nondim_temp_plot(data: DataHandler, plot_title: str | None = None):
+def flash_analysis_plot(data: DataHandler, plot_title: str | None = None):
 
     _fig, ax = plt.subplots(figsize=(10, 6))
 
@@ -131,24 +131,37 @@ def nondim_temp_plot(data: DataHandler, plot_title: str | None = None):
     ax.set_xlabel("Characteristic Time")
     ax.set_ylabel("Characteristic Temperature")
 
-    nondim_times = data.times * np.pi**2 * data.diff / (data.length**2)
+    def time_to_nondim(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        return x * np.pi**2 * data.diff / (data.length**2)
+
+    def nondim_to_time(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        return x * data.length**2 / (np.pi**2 * data.diff)
+
+    times = data.times
+    nondim_times = time_to_nondim(times.copy())
 
     temps = data.temps - np.full_like(data.temps, data.init_temp)
     max_rear_temp = np.max(temps[:, -1])
     nondim_rear_temps = temps[:, -1] / max_rear_temp
 
-    mask = nondim_rear_temps >= 0.5
-    omega_halfmax = nondim_times[np.argmax(mask)]
-
+    omega_halfmax = np.interp(0.5, nondim_rear_temps, nondim_times)
     analytical = _lfa_fourier(nondim_times, 100)
+
+    nondim_deviation = omega_halfmax - OMEGA_HALFMAX
+    deviation = float(nondim_to_time(np.array(nondim_deviation)))
 
     # ax.plot(nondim_times, nondim_rear_temps, label="Rear Temperature Evolution", marker="o", markersize=3)
     ax.plot(nondim_times, nondim_rear_temps, label="Rear Temperature Evolution")
     ax.plot(nondim_times, analytical, label="Analytical Solution")
+    secax = ax.secondary_xaxis("top", functions=(nondim_to_time, time_to_nondim))
+    secax.set_xlabel("Raw Time [s]")
     plt.axvline(x=omega_halfmax, color="red", label=f"halfmax = {omega_halfmax:.3f}")
     plt.axvline(x=OMEGA_HALFMAX, color="green", label=f"LFA halfmax = {OMEGA_HALFMAX}")
 
+    plt.plot([], [], label=f"Deviation = {deviation:.3e}s")
+
     plt.legend()
+    plt.tight_layout()
     ax.set_xlim(0., 4*omega_halfmax)
     ax.set_ylim(0, 1)
     ax.grid(True)
