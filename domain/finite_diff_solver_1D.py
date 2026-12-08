@@ -274,7 +274,10 @@ class FiniteDiffSolver1D:
             max_runtime: float,
             print_update_every: float,
             conv_tol: float,
-            chunk_size: int
+            conv_buffer: float,
+            chunk_size: int,
+            newton_tol: float,
+            max_newton_iter: int
     ):
 
         if not isinstance(x_points, int):
@@ -293,7 +296,7 @@ class FiniteDiffSolver1D:
 
         if not isinstance(save_every_n_steps, int):
             raise TypeError(f"Argument 'save_every_n_steps' must be of type int. Passed type {type(x_points)}.")
-        if x_points < 1:
+        if save_every_n_steps < 1:
             raise ValueError(f"Argument 'save_every_n_steps' must be at least 1. Passed {x_points}.")
 
         if not isinstance(min_sim_time, float):
@@ -316,10 +319,25 @@ class FiniteDiffSolver1D:
         if conv_tol <= 0:
             raise ValueError(f"Argument 'conv_tol' must be greater than 0. Passed {conv_tol}.")
 
+        if not isinstance(conv_buffer, float):
+            raise TypeError(f"Argument 'conv_buffer' must be of type float. Passed type {type(conv_buffer)}.")
+        if conv_buffer < 0:
+            raise ValueError(f"Argument 'conv_buffer' must be non-negative. Passed {conv_buffer}.")
+
         if not isinstance(chunk_size, int):
             raise TypeError(f"Argument 'chunk_size' must be of type int. Passed type {type(chunk_size)}.")
         if chunk_size <= 0:
             raise ValueError(f"Argument 'chunk_size' must be greater than 0. Passed {chunk_size}.")
+
+        if not isinstance(newton_tol, float):
+            raise TypeError(f"Argument 'newton_tol' must be of type float. Passed type {type(newton_tol)}.")
+        if newton_tol <= 0:
+            raise ValueError(f"Argument 'newton_tol' must be greater than 0. Passed {newton_tol}.")
+
+        if not isinstance(max_newton_iter, int):
+            raise TypeError(f"Argument 'max_newton_iter' must be of type int. Passed type {type(x_points)}.")
+        if max_newton_iter < 1:
+            raise ValueError(f"Argument 'max_newton_iter' must be at least 1. Passed {x_points}.")
 
 
     def _construct_coef_matrix(self, x_points: int, diff_num: float) -> NDArray[np.float64]:
@@ -509,6 +527,7 @@ class FiniteDiffSolver1D:
         max_runtime: float = 600.,
         print_update_every: float = 60.,
         conv_tol: float = 0.01,
+        conv_buffer: float = 0.,
         chunk_size: int = 1000,
         newton_tol: float = 1e-10,
         max_newton_iter: int = 20
@@ -525,12 +544,25 @@ class FiniteDiffSolver1D:
         :param max_runtime: The maximum amount of real time in seconds the solver may run for before it must stop. Default is 600s. Must be greater than 'min_sim_time'.
         :param print_update_every: The amount of real time in seconds that must pass before the solver prints an update on its progress. Default is 60s.
         :param conv_tol: The maximum value the average magnitude of the change in temperatures per second may take in K/s before the system declares convergence. Default is 0.01K/s.
+        :param conv_buffer: The minimum amount of simulation time in seconds after convergence to keep running. Default is 0s.
         :param chunk_size: How many data points to write to the file at a time. Smaller values slow the solver down while larger numbers take more memory. Default is 1000.
         :param newton_conv: The convergence tolerance of the solver when finding the temperature distribution at the next time step. Default is 1e-10.
         :param max_newton_iter: The maximum number of iterations the newton solver may attempt before declaring a runtime error. Default is 20.
         """
 
-        self._validate_sim_inputs(x_points, tstep, save_every_n_ticks, min_sim_time, max_runtime, print_update_every, conv_tol, chunk_size)
+        self._validate_sim_inputs(
+            x_points,
+            tstep,
+            save_every_n_ticks,
+            min_sim_time,
+            max_runtime,
+            print_update_every,
+            conv_tol,
+            conv_buffer,
+            chunk_size,
+            newton_tol,
+            max_newton_iter
+        )
         file = DataHandler(save_to)
 
         xstep = self._length / (x_points - 1)
@@ -569,7 +601,8 @@ class FiniteDiffSolver1D:
         roc_factor = 1/tstep if (period == 0.) else 1/period
 
         converged = False
-        sim_ended = ((roc < conv_tol) and (old_sim_time >= min_sim_time)) or (runtime > max_runtime)
+        end_time = np.inf
+        sim_ended = False
         while not sim_ended:
             tick += 1
             ticks_since_save += 1
@@ -618,7 +651,9 @@ class FiniteDiffSolver1D:
                 self._print_update(new_sim_time, new_temps, runtime, roc, tick)
 
             converged = (roc < conv_tol)
-            sim_ended = ((roc < conv_tol) and (old_sim_time >= min_sim_time)) or (runtime > max_runtime)
+            if converged and (end_time == np.inf):
+                end_time = old_sim_time + conv_buffer
+            sim_ended = ((old_sim_time >= end_time) and (old_sim_time >= min_sim_time)) or (runtime > max_runtime)
 
             if sim_ended or (ticks_since_save >= save_every_n_ticks):
                 ticks_since_save = 0

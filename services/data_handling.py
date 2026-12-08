@@ -404,6 +404,9 @@ class DataHandler():
         with File(str(self._filepath), "r") as f:
             self._times = np.array(f["times"], dtype=np.float64)
             self._temps = np.array(f["temps"], dtype=np.float64)
+            self._length = cast(float, f.attrs["length"])
+            self._period = cast(float, f.attrs["period"])
+            self._set_extrema()
         print("Successfully loaded data.")
 
 
