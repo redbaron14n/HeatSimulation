@@ -15,6 +15,32 @@ FORBIDDEN = "<>:\"|?*"
 CHOP_CONV_TOL = 5e-3
 CYCLE_WINDOW = (-0.1, 0.9)
 TEMP_THRESHOLD = 1. # Minimum difference between temperatures to be considered viable
+BATCH_FMTS = {
+    "Trial": "{:.0f}",                  # 0
+    "Converged": "{:.0f}",              # 1
+    "k [W/m/K]": "{:.3g}",              # 2
+    "alpha [m^2/s]": "{:.3g}",          # 3
+    "Emissivity": "{:.3g}",             # 4
+    "h_heat [W/m^2/K]": "{:.3g}",       # 5
+    "h_nat [W/m^2/K]": "{:.3g}",        # 6
+    "L [m]": "{:.3g}",                  # 7
+    "Gas Temp [K]": "{:.3f}",           # 8
+    "Ambient Temp [K]": "{:.3f}",       # 9
+    "Chop Duration [s]": "{:.3f}",      # 10
+    "Chop Period [s]": "{:.3f}",        # 11
+    "Avg Temp [K]": "{:.3f}",           # 12
+    "Front Min Time [s]": "{:.3f}",     # 13
+    "Front Min Temp [K]": "{:.3f}",     # 14
+    "Front Max Time [s]": "{:.3f}",     # 15
+    "Front Max Temp [K]": "{:.3f}",     # 16
+    "Rear Temp [K]": "{:.3f}",          # 17
+    "Rear Min Time [s]": "{:.3f}",      # 18
+    "Rear Min Temp [K]": "{:.3f}",      # 19
+    "Rear Inf Time [s]": "{:.3f}",      # 20
+    "Rear Half-Max Time [s]": "{:.3f}", # 21
+    "Rear Max Time [s]": "{:.3f}",      # 22
+    "Rear Max Temp [K]": "{:.3f}"       # 23
+}
 
 
 class DataHandler():
