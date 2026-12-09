@@ -60,6 +60,7 @@ class DataHandler():
         self._length: float | None = None
         self._extrema: NDArray[np.float64] | None
         self._diff: float | None = None
+        self._conv_tick: int | None = None
 
         self._file: File | None = None
 
@@ -166,6 +167,14 @@ class DataHandler():
         if self._extrema is None:
             raise RuntimeError("Data has not been loaded.")
         return self._extrema
+
+
+    @property
+    def conv_tick(self) -> int:
+
+        if self._conv_tick is None:
+            raise RuntimeError("Data has not been loaded.")
+        return self._conv_tick
 
 
     ########################################
@@ -420,6 +429,11 @@ class DataHandler():
             dtype=np.float64,
             compression="gzip"
         )
+        self._file.create_dataset(
+            name="conv_tick",
+            shape=(),
+            dtype=np.int64
+        )
         for name, val in metadata.items():
             self._file.attrs[name] = val
         self._snapshot_count: int = 0
@@ -457,6 +471,7 @@ class DataHandler():
         with File(str(self._filepath), "r") as f:
             self._times = np.array(f["times"], dtype=np.float64)
             self._temps = np.array(f["temps"], dtype=np.float64)
+            self._conv_tick = int(np.array(f["conv_tick"], dtype=np.float64))
             self._length = cast(float, f.attrs["length"])
             self._period = cast(float, f.attrs["period"])
             self._diff = cast(float, f.attrs["diff"])
@@ -464,7 +479,6 @@ class DataHandler():
             if self._period != 0:
                 self._set_extrema()
         print("Successfully loaded data.")
-
 
 
     def append_snapshots(self, times: NDArray[np.float64], temps: NDArray[np.float64]):
@@ -495,20 +509,18 @@ class DataHandler():
         self._snapshot_count = new_count
 
 
-    def report_convergence_time(self, chop: bool=False):
+    def store_conv_tick(self, tick: int):
 
         """
-        Reports the simulated time taken for the system to reach steady-state.
+        Stores the convergence tick of a simulation.
 
-        :param chop: Whether the simulation was running with chopped heat flow rather than steady. Default is False.
+        :param tick: The integer tick at which the simulation met its convergence criteria.
         """
 
-        if self._times is None:
-            raise ValueError("Data has not been loaded.")
-        if not chop:
-            print(f"Simulation converged in {self._times[-1]:.3f}s.")
-            return
-        raise NotImplementedError("Haven't implemented convergence time for chopper simulations.")
+        if self._file is None:
+            raise RuntimeError("Storage has not been initialized.")
+        tick_ds = cast(Dataset, self._file["conv_tick"])
+        tick_ds[()] = np.array(tick, dtype=np.int64)
     
 
     def report_final_avg_temp(self, steady_index: int=-1):

@@ -479,7 +479,7 @@ class FiniteDiffSolver1D:
         )
 
 
-    def _construct_metadata(self, xstep: float, tstep: float) -> dict[str, float | tuple[float, float] | NDArray[np.float64]]:
+    def _construct_metadata(self, xstep: float, tstep: float, conv_tol: float, conv_buffer: float) -> dict[str, float | tuple[float, float] | NDArray[np.float64]]:
 
         metadata: dict[str, float | tuple[float, float] | NDArray[np.float64]] = {
             "dim": int(1),
@@ -493,7 +493,9 @@ class FiniteDiffSolver1D:
             "htcs": self._htcs,
             "gas_temps": self._gas_kernel,
             "ambient_temps": self._ambient_temps,
-            "period": self._period
+            "period": self._period,
+            "conv_tol": conv_tol,
+            "conv_buffer": conv_buffer
         }
         return metadata
 
@@ -504,12 +506,28 @@ class FiniteDiffSolver1D:
         {temps}")
 
 
-    def _print_summary(self, converged: bool, conv_tol: float, runtime: float, tick: int, final_temps: NDArray[np.float64]):
+    def _print_summary(
+            self,
+            converged: bool,
+            roc: float,
+            runtime: float,
+            tick: int,
+            final_temps: NDArray[np.float64],
+            conv_tick: int,
+            conv_time: float,
+            was_cut_short: bool
+    ):
 
         if converged:
-            print(f"Simulation converged to RoC<={conv_tol:.5e}K/s in {runtime:.3f}s and {tick:,.0f} ticks.")
+            print(f"Simulation converged to RoC<={roc:.5e}K/s in {runtime:.3f}s and {tick:,.0f} ticks.")
+            print(f"Converged at tick {conv_tick:,.0f}: T+{conv_time:.3f}s") # RE-ADD ROUNDING
             print(f"Averaged {tick/runtime:.3f}ticks/s.")
             print(f"Final Temperature Distribution [K]:\n{final_temps}")
+            if was_cut_short:
+                print(f"Inspection of data is necessary. Simulation reached maximum runtime before the convergence buffer was seen through.")
+        else:
+            print(f"Simulation failed to converge in {runtime:.3f}s and {tick:,.0f} ticks.")
+            print(f"Achieved RoC<={roc:.5e}K/s. Averaged {tick/runtime:.3f}ticks/s.")
 
 
     ####################
@@ -585,11 +603,12 @@ class FiniteDiffSolver1D:
         b_vector = np.copy(old_temps)
 
         starttime = update_realtime = perf_counter()
-        old_sim_time = runtime = 0.
+        new_sim_time = old_sim_time = runtime = 0.
         tick = cycle_tick = ticks_since_save = 0
 
-        file.initialize_storage((x_points,), self._construct_metadata(xstep, tstep))
+        file.initialize_storage((x_points,), self._construct_metadata(xstep, tstep, conv_tol, conv_buffer))
 
+        saved = 1
         buffer = SnapshotBuffer(
             times = [0.],
             temps = [old_temps.copy()],
@@ -601,6 +620,9 @@ class FiniteDiffSolver1D:
         roc_factor = 1/tstep if (period == 0.) else 1/period
 
         converged = False
+        conv_tick = -1
+        conv_time = -1.
+
         end_time = np.inf
         sim_ended = False
         while not sim_ended:
@@ -652,13 +674,16 @@ class FiniteDiffSolver1D:
 
             converged = (roc < conv_tol)
             if converged and (end_time == np.inf):
+                conv_tick = saved
+                conv_time = new_sim_time
                 end_time = old_sim_time + conv_buffer
-            sim_ended = ((old_sim_time >= end_time) and (old_sim_time >= min_sim_time)) or (runtime > max_runtime)
 
+            sim_ended = ((old_sim_time >= end_time) and (old_sim_time >= min_sim_time)) or (runtime > max_runtime)
             if sim_ended or (ticks_since_save >= save_every_n_ticks):
-                ticks_since_save = 0
                 buffer.times.append(new_sim_time)
                 buffer.temps.append(new_temps.copy())
+                ticks_since_save = 0
+                saved += 1
                 buffer.space_left -= 1
 
             if buffer.space_left <= 0:
@@ -680,5 +705,17 @@ class FiniteDiffSolver1D:
                 np.array(buffer.times),
                 np.array(buffer.temps)
             )
+        file.store_conv_tick(conv_tick)
         file.close()
-        self._print_summary(converged, conv_tol, runtime, tick, new_temps)
+
+        was_cut_short = (conv_time + conv_buffer >= new_sim_time)
+        self._print_summary(
+            converged,
+            roc,
+            runtime,
+            tick,
+            new_temps,
+            conv_tick,
+            conv_time, 
+            was_cut_short
+        )
