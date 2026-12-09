@@ -168,3 +168,50 @@ def flash_analysis_plot(data: DataHandler, plot_title: str | None = None):
     ax.set_ylim(0, 1)
     ax.grid(True)
     plt.show()
+
+
+def nondim_cycling_plot(data: DataHandler):
+
+    conv_index = data.conv_tick
+    times = data.times[conv_index:]
+    temps = data.temps[conv_index:]
+
+    def time_to_nondim(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.pi**2 * data.diff * x / (data.length**2)
+
+    def nondim_to_time(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        return data.length**2 * x / (np.pi**2 * data.diff)
+
+    min_time: float = times[0]
+    times -= min_time
+    nondim_times = time_to_nondim(times)
+
+    temps_front = temps[:, 0]
+    front_fit = np.polyfit(times, temps_front, deg=1)
+    temps_front -= np.polyval(front_fit, times)
+    nd_temps_front = (
+        (temps_front - np.min(temps_front))
+        / (np.max(temps_front) - np.min(temps_front))
+    )
+
+    temps_rear = temps[:, -1]
+    rear_fit = np.polyfit(times, temps_rear, deg=1)
+    temps_rear -= np.polyval(rear_fit, times)
+    nd_temps_rear = (
+        (temps_rear - np.min(temps_rear))
+        / (np.max(temps_rear) - np.min(temps_rear))
+    )
+
+    _fig, ax = plt.subplots(figsize=(10, 6))
+    ax.set_xlabel("Characteristic Time")
+    ax.set_ylabel("Characteristic Temperature")
+
+    ax.plot(nondim_times, nd_temps_front, label="Front")
+    ax.plot(nondim_times, nd_temps_rear, label="Rear")
+
+    secax = ax.secondary_xaxis("top", functions=(nondim_to_time, time_to_nondim))
+    secax.set_xlabel("Raw Time [s]")
+
+    plt.legend()
+    plt.tight_layout()
+    plt.show()

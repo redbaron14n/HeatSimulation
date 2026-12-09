@@ -708,7 +708,7 @@ class FiniteDiffSolver1D:
         file.store_conv_tick(conv_tick)
         file.close()
 
-        was_cut_short = (conv_time + conv_buffer >= new_sim_time)
+        was_cut_short = (conv_time + conv_buffer > new_sim_time)
         self._print_summary(
             converged,
             roc,
