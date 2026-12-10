@@ -61,6 +61,8 @@ class DataHandler():
         self._extrema: NDArray[np.float64] | None
         self._diff: float | None = None
         self._conv_tick: int | None = None
+        self._dt: float | None = None
+        self._period: float | None = None
 
         self._file: File | None = None
 
@@ -177,6 +179,22 @@ class DataHandler():
         return self._conv_tick
 
 
+    @property
+    def time_step(self) -> float:
+
+        if self._dt is None:
+            raise RuntimeError("Data has not been loaded.")
+        return self._dt
+
+
+    @property
+    def period(self) -> float:
+
+        if self._period is None:
+            raise RuntimeError("Data has not been loaded.")
+        return self._period
+
+
     ########################################
     # Private Methods
     ########################################
@@ -270,7 +288,7 @@ class DataHandler():
 
     def _set_extrema(self):
 
-        if (self._times is None) or (self._temps is None):
+        if (self._times is None) or (self._temps is None) or (self._period is None):
             raise ValueError("Data has not been loaded")
 
         extrema: list[NDArray[np.float64]] = []
@@ -356,7 +374,7 @@ class DataHandler():
 
     def _find_chop_steady_index(self) -> Tuple[int, int]:
 
-        if (self._times is None) or (self._temps is None):
+        if (self._times is None) or (self._temps is None) or (self._period is None):
             raise RuntimeError("No data has been loaded.")
 
         max_time = self._times[-1]
@@ -476,6 +494,7 @@ class DataHandler():
             self._period = cast(float, f.attrs["period"])
             self._diff = cast(float, f.attrs["diff"])
             self._init_temp = cast(float, f.attrs["init_temp"])
+            self._dt = cast(float, f.attrs["dt"])
             if self._period != 0:
                 self._set_extrema()
         print("Successfully loaded data.")
