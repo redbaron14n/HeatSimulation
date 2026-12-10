@@ -235,6 +235,7 @@ def nondim_cycling_plot(data: DataHandler, plot_title: str | None = None, amp_th
         amp_rear[-1] /= 2
 
     phase_diff = np.angle(fft_rear * np.conj(fft_front))
+    phase_diff[phase_diff > 0] -= 2*np.pi
     valid = (
         (frequencies > 0)
         & (amp_front > amp_threshold * np.max(amp_front))
@@ -255,9 +256,8 @@ def nondim_cycling_plot(data: DataHandler, plot_title: str | None = None, amp_th
     ax[2].sharex(ax[1])
     ax[2].plot(frequencies, np.full_like(frequencies, 0), "|", color="gray", markersize=5, alpha=0.35)
     ax[2].set_ylabel("Phase Difference [rad]")
-    ax[2].set_ylim(-np.pi, np.pi)
+    ax[2].set_ylim(-2*np.pi, 0.)
     ax[2].axvline(x=fund_freq, color="red", label="Fundamental Frequency")
-    ax[2].axhline(y=0, color="black", linewidth=plt.rcParams["axes.linewidth"])
     ax[2].bar(frequencies[valid], phase_diff[valid], width=frequencies[1]-frequencies[0], align="center")
     ax[2].legend()
 
